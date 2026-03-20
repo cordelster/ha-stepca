@@ -1,0 +1,23 @@
+#!/bin/bash
+# ==============================================================================
+# Backup Service Finish Script
+# Automatically restarts the backup service after it completes
+# This creates a periodic execution pattern with backoff on failures
+# ==============================================================================
+
+# Source the restart backoff helper
+source /usr/local/lib/s6-restart-backoff.sh
+
+# Get exit code and signal
+exit_code="${1:-0}"
+exit_signal="${2:-0}"
+
+# If clean exit (backup completed successfully), just restart without backoff
+if [ "${exit_code}" -eq 0 ] && [ "${exit_signal}" -eq 0 ]; then
+    log_info "backup: Cycle completed successfully, restarting..."
+    reset_restart_count "backup"
+    exit 0
+fi
+
+# Otherwise, handle failure with backoff
+handle_service_exit "backup" "${exit_code}" "${exit_signal}"

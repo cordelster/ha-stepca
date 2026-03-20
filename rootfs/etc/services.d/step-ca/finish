@@ -1,0 +1,10 @@
+#!/bin/bash
+# s6 finish script for step-ca service
+# Handles service exit and implements restart backoff
+
+# Source the restart backoff helper
+source /usr/local/lib/s6-restart-backoff.sh
+
+# Handle service exit with backoff
+# step-ca is critical — never permanently stop supervision, keep retrying at max backoff
+handle_service_exit "step-ca" "$1" "$2" "false"

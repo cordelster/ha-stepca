@@ -1,0 +1,87 @@
+#!/usr/bin/with-contenv bashio
+# Start nginx web server for ACF interface
+
+# Wait for fcgiwrap socket then set permissions so nginx can connect
+bashio::log.info "Waiting for fcgiwrap socket..."
+while [ ! -S /var/run/fcgiwrap.socket ]; do
+    sleep 1
+done
+chmod 666 /var/run/fcgiwrap.socket
+
+# Prepare drop-in directory
+mkdir -p /etc/nginx/conf.d/
+rm -f /etc/nginx/conf.d/direct-access.conf
+
+# 1. Check if SSL is enabled in add-on options
+# 2. Check if files exist in /ssl/
+SSL_ENABLED=$(bashio::config 'direct_access.ssl')
+CERT_FILE="/ssl/$(bashio::config 'direct_access.certfile')"
+KEY_FILE="/ssl/$(bashio::config 'direct_access.keyfile')"
+
+if bashio::config.true 'direct_access.ssl'; then
+    if [ -f "$CERT_FILE" ] && [ -f "$KEY_FILE" ]; then
+        bashio::log.info "Enabling direct HTTPS access on port 8099 using $CERT_FILE"
+        cat > /etc/nginx/conf.d/direct-access.conf <<EOF
+server {
+    listen 8099 ssl;
+    http2 on;
+    server_name _;
+
+    ssl_certificate $CERT_FILE;
+    ssl_certificate_key $KEY_FILE;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_ciphers HIGH:!aNULL:!MD5;
+    ssl_prefer_server_ciphers on;
+
+    add_header X-Frame-Options "SAMEORIGIN" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+
+    root /usr/share/acf/www;
+    index index.html;
+
+    location ~ ^/cgi-bin/acf(/.*)?$ {
+        gzip off;
+        fastcgi_pass unix:/var/run/fcgiwrap.socket;
+        fastcgi_param SCRIPT_FILENAME /usr/share/acf/www/cgi-bin/acf;
+        fastcgi_param PATH_INFO \$1;
+        fastcgi_param QUERY_STRING \$query_string;
+        fastcgi_param REQUEST_METHOD \$request_method;
+        fastcgi_param CONTENT_TYPE \$content_type;
+        fastcgi_param CONTENT_LENGTH \$content_length;
+        fastcgi_param GATEWAY_INTERFACE CGI/1.1;
+        fastcgi_param SERVER_SOFTWARE nginx;
+        fastcgi_param SCRIPT_NAME /cgi-bin/acf;
+        fastcgi_param REQUEST_URI \$request_uri;
+        fastcgi_param DOCUMENT_URI \$document_uri;
+        fastcgi_param DOCUMENT_ROOT /usr/share/acf/www;
+        fastcgi_param SERVER_PROTOCOL \$server_protocol;
+        fastcgi_param REMOTE_ADDR \$remote_addr;
+        fastcgi_param REMOTE_PORT \$remote_port;
+        fastcgi_param SERVER_ADDR \$server_addr;
+        fastcgi_param SERVER_PORT \$server_port;
+        fastcgi_param SERVER_NAME \$server_name;
+        fastcgi_param HTTPS on;
+    }
+
+    location /acf-static/ {
+        alias /usr/share/acf/www/;
+        expires 1d;
+    }
+
+    location = / {
+        return 302 cgi-bin/acf/;
+    }
+}
+EOF
+    else
+        bashio::log.error "SSL is enabled but certificates were not found at $CERT_FILE or $KEY_FILE"
+    fi
+else
+    bashio::log.info "Direct HTTPS access is disabled (ssl: false)"
+fi
+
+bashio::log.info "Starting nginx web server for ACF..."
+mkdir -p /var/log/nginx
+nginx -t || bashio::log.error "nginx configuration test failed"
+exec nginx -g "daemon off;"

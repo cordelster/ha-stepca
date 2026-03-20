@@ -1,0 +1,11 @@
+#!/usr/bin/with-contenv bashio
+# Start fcgiwrap for ACF CGI support
+
+bashio::log.info "Starting fcgiwrap for ACF CGI..."
+
+# Remove stale socket from a previous run
+rm -f /var/run/fcgiwrap.socket
+
+# exec makes fcgiwrap the supervised process — s6 tracks it directly
+# -c 2: two workers — one serves ingress-auth, one handles the ACF login POST it spawns
+exec fcgiwrap -f -c 2 -s unix:/var/run/fcgiwrap.socket

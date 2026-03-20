@@ -1,0 +1,93 @@
+#include <tunables/global>
+
+profile alpine_pki flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+
+  # Capabilities
+  capability,
+  file,
+  signal (send) set=(kill,term,int,hup,cont),
+
+  # S6-Overlay
+  /init ix,
+  /bin/** ix,
+  /usr/bin/** ix,
+  /usr/sbin/** ix,
+  /run/{s6,s6-rc*,service}/** ix,
+  /package/** ix,
+  /command/** ix,
+  /etc/services.d/** rwix,
+  /etc/cont-init.d/** rwix,
+  /etc/cont-finish.d/** rwix,
+  /run/{,**} rwk,
+  /dev/tty rw,
+
+  # Bashio
+  /usr/lib/bashio/** ix,
+  /tmp/** rwk,
+
+  # Access to options.json and other service settings
+  /data/** rw,
+
+  # step-ca
+  /usr/bin/step-ca ix,
+  /usr/bin/step ix,
+  /data/step/** rw,
+  /data/step/config/** rw,
+  /data/step/certs/** rw,
+  /data/step/secrets/** rw,
+
+  # Backup system
+  /usr/local/bin/pki-backup.sh ix,
+  /usr/local/bin/pki-restore.sh ix,
+  /usr/local/bin/backup-key-manager.sh ix,
+
+  # Certificate renewal system
+  /usr/local/bin/cert-renewal.sh ix,
+  /usr/local/bin/cert-expiration-notify.sh ix,
+  /data/backup/** rw,
+  /config/pki-backups/** rw,
+  /share/pki-backups/** rw,
+  /usr/bin/7z ix,
+  /usr/bin/7za ix,
+
+  # nginx + ACF Web UI
+  /usr/sbin/nginx ix,
+  /usr/sbin/fcgiwrap ix,
+  /etc/nginx/** r,
+  /var/log/nginx/** rw,
+  /var/lib/nginx/** rw,
+  /var/tmp/nginx/** rw,
+  /run/fcgiwrap.sock rw,
+
+  # ACF (Alpine Configuration Framework)
+  /usr/share/acf/** r,
+  /usr/share/acf/app/** ix,
+  /usr/share/acf/www/** r,
+  /usr/lib/lua/** ix,
+  /usr/bin/lua* ix,
+  /usr/bin/haserl ix,
+  /data/webui/** rw,
+
+  # HTTP client
+  /usr/bin/curl ix,
+  /etc/curl/** r,
+
+  # SSL/TLS
+  /etc/ssl/** r,
+  /usr/share/ca-certificates/** r,
+
+  # System access
+  /proc/sys/kernel/random/uuid r,
+  /sys/kernel/mm/transparent_hugepage/hpage_pmd_size r,
+  /etc/hosts r,
+  /etc/resolv.conf r,
+  /etc/nsswitch.conf r,
+  /etc/hostname r,
+  /etc/passwd r,
+  /etc/group r,
+
+  # Suppress AppArmor denials for known-safe actions
+  deny /proc/sys/kernel/random/boot_id r,
+  deny /sys/devices/virtual/dmi/** r,
+}

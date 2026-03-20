@@ -1,0 +1,122 @@
+name: HA stepCA (Certificate Authority)
+version: "0.0.7"
+slug: stepca
+description: High-performance PKI and Certificate Authority (step-ca) for advanced labs
+arch:
+  - amd64
+  - aarch64
+startup: services
+boot: manual
+init: false
+apparmor: disable
+ports:
+  443/tcp: 443
+  8099/tcp: 8099
+  18080/tcp:
+ports_description:
+  443/tcp: step-ca PKI/Certificate Authority
+  8099/tcp: Web Management Interface (HTTPS for direct access)
+map:
+  - ssl:rw
+  - config:rw
+  - share:rw
+  - addon_config:rw
+ingress: true
+ingress_port: 18080
+webui: "http://[HOST]:[PORT:18080]"
+options:
+  # System Configuration
+  hostname: "pki-server"
+  domain_name: "home.local"
+
+  # Web UI
+  web_ui:
+    webui_enabled: true
+    webui_admin_username: "admin"
+    webui_admin_password: ""
+    webui_session_timeout: 3600
+
+  # Certificate Defaults
+  certificate_defaults:
+    default_cert_validity_days: 365
+    default_key_size: "2048"
+    default_key_type: "RSA"
+
+  # Certificate Renewal
+  certificate_renewal:
+    cert_renewal_enabled: true
+    cert_renewal_check_interval_hours: 24
+    cert_renewal_threshold_days: 30
+    cert_renewal_restart_services: true
+
+  # Certificate Notifications
+  certificate_notifications:
+    cert_notify_enabled: true
+    cert_notify_critical_days: 7
+    cert_notify_warning_days: 30
+
+  # Home Assistant Integration (Managed Certs)
+  ha_integration:
+    enabled: true
+    default_certs: true
+    custom_certs:
+      - name: "ha-proxy"
+        common_name: "homeassistant.local"
+        sans: "homeassistant.local,localhost"
+        validity_days: 30
+
+  # Backup
+  backup:
+    backup_enabled: true
+    backup_interval_hours: 24
+    backup_retention_count: 7
+    backup_location: "addon_config"
+
+  # Logging
+  log_level: "info"
+
+  # Direct Access (HTTPS bypass of ingress)
+  direct_access:
+    ssl: false
+    certfile: "fullchain.pem"
+    keyfile: "privkey.pem"
+
+schema:
+  hostname: str
+  domain_name: str
+  web_ui:
+    webui_enabled: bool
+    webui_admin_username: str
+    webui_admin_password: password
+    webui_session_timeout: int(300,86400)
+  certificate_defaults:
+    default_cert_validity_days: int(1,3650)
+    default_key_size: list(2048|4096|8192)
+    default_key_type: list(RSA|ECDSA)
+  certificate_renewal:
+    cert_renewal_enabled: bool
+    cert_renewal_check_interval_hours: int(1,168)
+    cert_renewal_threshold_days: int(7,90)
+    cert_renewal_restart_services: bool
+  certificate_notifications:
+    cert_notify_enabled: bool
+    cert_notify_critical_days: int(1,30)
+    cert_notify_warning_days: int(7,90)
+  ha_integration:
+    enabled: bool
+    default_certs: bool
+    custom_certs:
+      - name: str
+        common_name: str
+        sans: str?
+        validity_days: int(1,365)?
+  backup:
+    backup_enabled: bool
+    backup_interval_hours: int(1,168)
+    backup_retention_count: int(1,30)
+    backup_location: list(config|share|addon_config)
+  log_level: list(debug|info|warning|error)
+  direct_access:
+    ssl: bool
+    certfile: str
+    keyfile: str

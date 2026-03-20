@@ -1,0 +1,10 @@
+#!/usr/bin/with-contenv bashio
+
+# shellcheck source=/usr/local/lib/stepca-common.sh
+. /usr/local/lib/stepca-common.sh
+
+stepca_wait_for_init
+
+bashio::log.info "Starting step-ca service..."
+export STEPPATH=/data/step
+exec step-ca /data/step/config/ca.json --password-file /data/step/password.txt

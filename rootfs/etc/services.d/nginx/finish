@@ -1,0 +1,10 @@
+#!/bin/bash
+# s6 finish script for nginx service
+# Handles service exit and implements restart backoff
+
+# Source the restart backoff helper
+source /usr/local/lib/s6-restart-backoff.sh
+
+# Handle service exit with backoff
+# nginx serves the web UI — never permanently stop supervision
+handle_service_exit "nginx" "$1" "$2" "false"

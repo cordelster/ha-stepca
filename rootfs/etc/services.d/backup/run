@@ -1,0 +1,28 @@
+#!/usr/bin/with-contenv bashio
+# ==============================================================================
+# Periodic Backup Service
+# Uses s6 "finish" script to implement periodic execution
+# ==============================================================================
+
+# Read backup interval from configuration
+BACKUP_INTERVAL=$(bashio::config 'backup.backup_interval_hours')
+BACKUP_ENABLED=$(bashio::config 'backup.backup_enabled')
+
+if [ "${BACKUP_ENABLED}" != "true" ]; then
+    bashio::log.info "Backup service disabled. Exiting."
+    # Sleep forever to keep service in started state but do nothing
+    exec sleep infinity
+fi
+
+bashio::log.info "Backup service started (interval: ${BACKUP_INTERVAL} hours)"
+
+# Run initial backup after 5 minutes
+sleep 300
+/usr/local/bin/pki-backup.sh
+
+# Sleep for configured interval, then exit
+# The finish script will restart this service, creating a loop
+SLEEP_SECONDS=$((BACKUP_INTERVAL * 3600))
+bashio::log.info "Next backup in ${BACKUP_INTERVAL} hours"
+
+exec sleep ${SLEEP_SECONDS}

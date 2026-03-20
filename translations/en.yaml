@@ -1,0 +1,125 @@
+configuration:
+  hostname:
+    name: Hostname
+    description: Hostname for the PKI server (used as the CA common name and certificate subject).
+  domain_name:
+    name: Domain Name
+    description: Local domain name appended to the hostname (e.g. home.local).
+
+  web_ui:
+    name: Web Interface
+    webui_enabled:
+      name: Enable Web UI
+      description: Enable the ACF web management interface (recommended — required for CA initialization).
+    webui_admin_username:
+      name: Admin Username
+      description: Username for the web UI administrator account.
+    webui_admin_password:
+      name: Admin Password
+      description: Password for the web UI administrator account. Leave blank to set via the UI on first run.
+    webui_session_timeout:
+      name: Session Timeout
+      description: Idle session timeout in seconds (300–86400).
+
+  certificate_defaults:
+    name: Certificate Defaults
+    default_cert_validity_days:
+      name: Default Validity (days)
+      description: Default lifetime for issued certificates (1–3650 days).
+    default_key_size:
+      name: RSA Key Size
+      description: Key size in bits when using RSA. Ignored for ECDSA.
+    default_key_type:
+      name: Key Type
+      description: Cryptographic key algorithm used for issued certificates.
+
+  crl:
+    name: CRL Distribution
+    crl_distribution_enabled:
+      name: Enable CRL Distribution
+      description: Periodically export a Certificate Revocation List (CRL) for external clients that check revocation via HTTP.
+    crl_update_interval_hours:
+      name: CRL Update Interval (hours)
+      description: How often the exported CRL file is refreshed (1–168 hours).
+
+  certificate_renewal:
+    name: Certificate Renewal
+    cert_renewal_enabled:
+      name: Enable Auto-Renewal
+      description: Automatically renew internal service certificates before they expire.
+    cert_renewal_check_interval_hours:
+      name: Check Interval (hours)
+      description: How often to check whether certificates need renewal (1–168 hours).
+    cert_renewal_threshold_days:
+      name: Renewal Threshold (days)
+      description: Begin renewal when a certificate has fewer than this many days remaining (7–90).
+    cert_renewal_restart_services:
+      name: Restart Services After Renewal
+      description: Restart affected services automatically after a certificate is renewed.
+
+  certificate_notifications:
+    name: Expiration Notifications
+    cert_notify_enabled:
+      name: Enable Notifications
+      description: Send persistent notifications to Home Assistant when certificates are near expiration or expired.
+    cert_notify_critical_days:
+      name: Critical Threshold (days)
+      description: Trigger a critical alert when a certificate expires within this many days (1–30).
+    cert_notify_warning_days:
+      name: Warning Threshold (days)
+      description: Trigger a warning when a certificate expires within this many days (7–90).
+
+  ha_integration:
+    name: HA Certificate Management
+    enabled:
+      name: Enable HA Integration
+      description: Issue and maintain certificates in the /ssl/ folder for use by Home Assistant and other addons.
+    default_certs:
+      name: Issue Default HA Certificate
+      description: Automatically issue ha-default.crt / ha-default.key covering the configured hostname and common HA SANs.
+    custom_certs:
+      name: Custom Certificates
+      description: Additional certificates to issue into /ssl/. Each entry creates <name>.crt and <name>.key.
+      name:
+        name: Name
+        description: File base name — produces /ssl/<name>.crt and /ssl/<name>.key.
+      common_name:
+        name: Common Name
+        description: Certificate subject common name (CN).
+      sans:
+        name: Subject Alternative Names
+        description: Comma-separated list of additional DNS names or IP addresses to include in the certificate.
+      validity_days:
+        name: Validity (days)
+        description: Certificate lifetime in days (1–365). Leave blank to use the default.
+
+  backup:
+    name: Backup
+    backup_enabled:
+      name: Enable Scheduled Backups
+      description: Automatically create encrypted backups of the CA data on a schedule.
+    backup_interval_hours:
+      name: Backup Interval (hours)
+      description: How often to create a backup (1–168 hours).
+    backup_retention_count:
+      name: Backups to Keep
+      description: Number of most-recent backups to retain before older ones are deleted (1–30).
+    backup_location:
+      name: Backup Location
+      description: Where to store backup archives. "config" = /config/pki-backups, "share" = /share/pki-backups, "addon_config" = addon-local storage.
+
+  log_level:
+    name: Log Level
+    description: Verbosity of addon log output.
+
+  direct_access:
+    name: Direct HTTPS Access
+    ssl:
+      name: Enable Direct HTTPS
+      description: Enable HTTPS on port 8099 for direct access outside of the HA ingress. Requires a cert and key in the /ssl/ folder.
+    certfile:
+      name: Certificate File
+      description: Filename of the TLS certificate in /ssl/ (e.g. fullchain.pem).
+    keyfile:
+      name: Key File
+      description: Filename of the TLS private key in /ssl/ (e.g. privkey.pem).

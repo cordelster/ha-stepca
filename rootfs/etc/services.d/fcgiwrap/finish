@@ -1,0 +1,10 @@
+#!/bin/bash
+# s6 finish script for fcgiwrap service
+# Handles service exit and implements restart backoff
+
+# Source the restart backoff helper
+source /usr/local/lib/s6-restart-backoff.sh
+
+# Handle service exit with backoff
+# fcgiwrap serves ACF CGI — never permanently stop supervision
+handle_service_exit "fcgiwrap" "$1" "$2" "false"

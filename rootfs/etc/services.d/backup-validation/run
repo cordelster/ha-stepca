@@ -1,0 +1,32 @@
+#!/usr/bin/with-contenv bashio
+# ==============================================================================
+# Periodic Backup Validation Service
+# Runs weekly to verify backup integrity
+# ==============================================================================
+
+VALIDATION_INTERVAL=168  # Weekly
+
+# Convert hours to seconds
+SLEEP_SECONDS=$((VALIDATION_INTERVAL * 3600))
+
+bashio::log.info "Backup validation service started (interval: ${VALIDATION_INTERVAL} hours)"
+
+# Main loop
+while true; do
+    bashio::log.info "Running periodic backup validation..."
+
+    # Check if CA is initialized before validating
+    if [ -f /data/step/password.txt ]; then
+        if /usr/local/bin/pki-backup-validate.sh; then
+            bashio::log.info "Backup validation completed successfully"
+        else
+            bashio::log.warning "Backup validation encountered errors - check logs"
+        fi
+    else
+        bashio::log.info "CA not yet initialized - skipping validation"
+    fi
+
+    # Sleep until next validation
+    bashio::log.info "Next validation in ${VALIDATION_INTERVAL} hours"
+    sleep "${SLEEP_SECONDS}"
+done

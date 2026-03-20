@@ -1,0 +1,35 @@
+#!/usr/bin/with-contenv bashio
+# ==============================================================================
+# Home Assistant Add-on: Alpine PKI
+# Periodic Certificate Renewal Service
+# ==============================================================================
+
+# Check if feature is enabled
+if ! bashio::config.true 'certificate_renewal.cert_renewal_enabled'; then
+    bashio::log.info "Certificate renewal service is disabled"
+    # Keep the service running but doing nothing to satisfy s6
+    while true; do sleep 3600; done
+fi
+
+CHECK_INTERVAL=$(bashio::config 'certificate_renewal.cert_renewal_check_interval_hours')
+SLEEP_TIME=$((CHECK_INTERVAL * 3600))
+
+bashio::log.info "Certificate renewal service started (checking every ${CHECK_INTERVAL}h)"
+
+while true; do
+    # 1. Manage Home Assistant certificates in /ssl/
+    if bashio::config.true 'ha_integration.enabled'; then
+        bashio::log.info "Checking Home Assistant managed certificates..."
+        /usr/local/bin/pki-ha-managed-certs.sh
+    fi
+
+    # 2. Renew internal server certificates (Web UI, etc.)
+    # This uses the standard cert-renewal.sh logic
+    if [ -x /usr/local/bin/cert-renewal.sh ]; then
+        bashio::log.info "Checking internal service certificates..."
+        /usr/local/bin/cert-renewal.sh
+    fi
+
+    bashio::log.info "Next renewal check in ${CHECK_INTERVAL} hours"
+    sleep "$SLEEP_TIME"
+done
