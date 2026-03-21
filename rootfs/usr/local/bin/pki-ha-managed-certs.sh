@@ -12,75 +12,181 @@ fi
 
 # Configuration
 SSL_DIR="/ssl"
-CA_URL="https://localhost:443"
 ROOT_CRT="/data/step/certs/root_ca.crt"
-PROVISIONER="admin"
 PASS_FILE="/data/step/password.txt"
 
 # shellcheck source=/usr/local/lib/stepca-common.sh
 . /usr/local/lib/stepca-common.sh
 
-# Function to issue/renew a certificate
+# ---------------------------------------------------------------------------
+# build_ha_sans <primary_cn>
+#
+# Aggregates all SANs for an HA-facing certificate:
+#   • user-configured hostname.domain  (highest precedence, always first)
+#   • addon Docker hostname            (Supervisor API: addons/self/info)
+#   • HA full hostname                 (bashio::host.name  e.g. homeassistant.local)
+#   • HA hostname only                 (bashio::host.hostname  e.g. homeassistant)
+#   • host OS hostname                 (Supervisor API: host/info)
+#   • localhost
+#   • host IPv4 address                (bashio::network.ipv4_address)
+#   • 127.0.0.1
+#
+# Deduplication: each value is only added once.
+# Output: comma-separated SAN list suitable for --san args.
+# ---------------------------------------------------------------------------
+build_ha_sans() {
+    local primary_cn="$1"
+    local seen=""
+    local sans_list=""
+
+    _add_san() {
+        local val="$1"
+        [ -z "$val" ] && return
+        case ",${seen}," in
+            *",${val},"*) return ;;
+        esac
+        seen="${seen:+${seen},}${val}"
+        sans_list="${sans_list:+${sans_list},}${val}"
+    }
+
+    # 1. User-configured primary CN (highest precedence)
+    _add_san "${primary_cn}"
+
+    # 2. Addon Docker hostname (Supervisor API)
+    local addon_hostname=""
+    addon_hostname=$(curl -sf \
+        -H "Authorization: Bearer ${SUPERVISOR_TOKEN}" \
+        http://supervisor/addons/self/info 2>/dev/null \
+        | jq -r '.data.hostname // empty') || addon_hostname=""
+    _add_san "${addon_hostname}"
+
+    # 3. HA full hostname (e.g. homeassistant.local) and bare hostname
+    local ha_full_name="" ha_hostname_only=""
+    ha_full_name=$(bashio::host.name 2>/dev/null) || ha_full_name=""
+    ha_hostname_only=$(bashio::host.hostname 2>/dev/null) || ha_hostname_only=""
+    _add_san "${ha_full_name}"
+    _add_san "${ha_hostname_only}"
+
+    # 4. Host OS hostname (Supervisor API)
+    local host_hostname=""
+    host_hostname=$(curl -sf \
+        -H "Authorization: Bearer ${SUPERVISOR_TOKEN}" \
+        http://supervisor/host/info 2>/dev/null \
+        | jq -r '.data.hostname // empty') || host_hostname=""
+    _add_san "${host_hostname}"
+
+    # 5. localhost (fixed)
+    _add_san "localhost"
+
+    # 6. Host IPv4 address (strip CIDR if present)
+    local host_ip=""
+    host_ip=$(bashio::network.ipv4_address 2>/dev/null) || host_ip=""
+    host_ip="${host_ip%%/*}"
+    _add_san "${host_ip}"
+
+    # 7. Loopback
+    _add_san "127.0.0.1"
+
+    printf '%s' "${sans_list}"
+}
+
+# ---------------------------------------------------------------------------
+# manage_cert <name> <cn> <sans> <validity_days>
+#
+# Issues or renews a certificate via the CA API (online — DB tracked).
+# Renews if the cert is missing, or has fewer than 30 days remaining.
+# ---------------------------------------------------------------------------
 manage_cert() {
     local name="$1"
     local cn="$2"
     local sans="$3"
     local validity="$4"
-    
-    local cert_file="${SSL_DIR}/${name}.crt"
+
+    local cert_file="${SSL_DIR}/${name}.pem"
     local key_file="${SSL_DIR}/${name}.key"
-    
-    # Check if we need to issue (missing or near expiration)
     local issue=false
-    
+
+    # Warn if validity is too short for safe auto-renewal.
+    # The cert must outlive: threshold_days + one full check interval + 7 day buffer.
+    local threshold_days check_interval_hours min_days
+    threshold_days=$(bashio::config 'certificate_renewal.cert_renewal_threshold_days')
+    check_interval_hours=$(bashio::config 'certificate_renewal.cert_renewal_check_interval_hours')
+    min_days=$(( threshold_days + (check_interval_hours / 24) + 7 ))
+    if [ -n "${validity}" ] && [ "${validity}" -lt "${min_days}" ]; then
+        bashio::log.warning "Certificate ${name}: validity_days=${validity} is too short for reliable auto-renewal."
+        bashio::log.warning "  With threshold=${threshold_days}d and check_interval=${check_interval_hours}h, minimum safe validity is ${min_days} days."
+    fi
+
     if [ ! -f "$cert_file" ] || [ ! -f "$key_file" ]; then
         bashio::log.info "Certificate ${name} missing in /ssl/, issuing..."
         issue=true
     else
-        # Check expiration (renew if less than 30 days remaining)
-        if step certificate inspect "$cert_file" --format json | jq -e '.validity.end | fromdateiso8601 - now < 2592000' > /dev/null; then
+        local threshold_days threshold_hours
+        threshold_days=$(bashio::config 'certificate_renewal.cert_renewal_threshold_days')
+        threshold_hours=$((threshold_days * 24))
+        # needs-renewal returns 0 if renewal required, 1 if still valid
+        if step certificate needs-renewal "$cert_file" --expires-in "${threshold_hours}h" > /dev/null 2>&1; then
             bashio::log.info "Certificate ${name} is near expiration, renewing..."
             issue=true
         else
-            bashio::log.debug "Certificate ${name} is still valid for more than 30 days"
+            bashio::log.debug "Certificate ${name} is still valid"
         fi
     fi
-    
-    if [ "$issue" = true ]; then
-        local sans_arg=""
-        if [ -n "$sans" ]; then
-            # Convert comma-separated to multiple --san args
-            for san in $(echo "$sans" | tr ',' ' '); do
-                sans_arg="${sans_arg} --san ${san}"
-            done
-        fi
-        
-        local validity_arg=""
-        if [ -n "$validity" ]; then
-            validity_arg="--not-after ${validity}d"
-        fi
 
-        # Issue the certificate
-        step ca certificate "$cn" "$cert_file" "$key_file" \
-            --ca-url "$CA_URL" \
-            --root "$ROOT_CRT" \
-            --provisioner "$PROVISIONER" \
-            --password-file "$PASS_FILE" \
-            ${sans_arg} \
-            ${validity_arg} \
-            --force
-            
-        if [ $? -eq 0 ]; then
-            bashio::log.info "Successfully managed certificate: ${name}"
-            chmod 644 "$cert_file"
-            chmod 600 "$key_file"
-        else
-            bashio::log.error "Failed to manage certificate: ${name}"
-        fi
+    [ "$issue" = false ] && return 0
+
+    # Build --san args from comma-separated list
+    local sans_arg=""
+    if [ -n "$sans" ]; then
+        for san in $(printf '%s' "$sans" | tr ',' ' '); do
+            sans_arg="${sans_arg} --san ${san}"
+        done
+    fi
+
+    local validity_arg=""
+    if [ -n "$validity" ]; then
+        validity_arg="--not-after $((validity * 24))h"
+    fi
+
+    bashio::log.debug "Issuing ${name}: CN=${cn} SANs=${sans}"
+
+    # shellcheck disable=SC2086
+    if step ca certificate "$cn" "$cert_file" "$key_file" \
+        --ca-url "$CA_URL" \
+        --root "$ROOT_CRT" \
+        --provisioner "$PROVISIONER" \
+        --password-file "$PASS_FILE" \
+        ${sans_arg} \
+        ${validity_arg} \
+        --force 2>&1; then
+        bashio::log.info "Successfully issued certificate: ${name}"
+        chmod 644 "$cert_file"
+        chmod 600 "$key_file"
+        return 2
+    else
+        bashio::log.error "Failed to issue certificate: ${name} (CA URL: ${CA_URL})"
+        return 1
     fi
 }
 
+# ---------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------
 stepca_wait_for_ready
+
+# CA URL from ca.json dnsNames[0] — the user's actual configured FQDN,
+# which their DNS resolves to and the step-ca TLS cert is valid for.
+CA_URL=$(stepca_get_ca_url)
+bashio::log.debug "Using CA URL: ${CA_URL}"
+
+# JWK provisioner name from CA config
+PROVISIONER=$(jq -r '.authority.provisioners[] | select(.type == "JWK") | .name' \
+    /data/step/config/ca.json 2>/dev/null | head -1)
+if [ -z "${PROVISIONER}" ]; then
+    bashio::log.error "Could not find a JWK provisioner in CA config — aborting"
+    exit 1
+fi
+bashio::log.debug "Using provisioner: ${PROVISIONER}"
 
 # Copy root CA cert to /config/additional_ca/ so HA trusts this CA system-wide
 ADDITIONAL_CA_DIR="/config/additional_ca"
@@ -91,26 +197,28 @@ if [ -f "${ROOT_CRT}" ]; then
     bashio::log.info "Root CA certificate copied to ${ADDITIONAL_CA_DIR}/stepca-root-ca.crt"
 fi
 
-# Default certificates
+# Default certificates (aggregated SANs from Supervisor + user config)
 if bashio::config.true 'ha_integration.default_certs'; then
     HOSTNAME=$(bashio::config 'hostname')
     DOMAIN=$(bashio::config 'domain_name')
-    SUPERVISOR_HOSTNAME=$(bashio::info.hostname 2>/dev/null || true)
-    HOST_IP=$(bashio::network.ipv4_address 2>/dev/null || true)
-
-    DEFAULT_SANS="${HOSTNAME}.${DOMAIN},homeassistant,homeassistant.local,localhost"
-    [ -n "$SUPERVISOR_HOSTNAME" ] && DEFAULT_SANS="${DEFAULT_SANS},${SUPERVISOR_HOSTNAME}"
-    [ -n "$HOST_IP" ]            && DEFAULT_SANS="${DEFAULT_SANS},${HOST_IP}"
-
-    manage_cert "ha-default" "${HOSTNAME}.${DOMAIN}" "${DEFAULT_SANS}" "365"
+    DEFAULT_CN="${HOSTNAME}.${DOMAIN}"
+    DEFAULT_SANS=$(build_ha_sans "${DEFAULT_CN}")
+    bashio::log.debug "Default cert SANs: ${DEFAULT_SANS}"
+    manage_cert "step-ha" "${DEFAULT_CN}" "${DEFAULT_SANS}" "365"
+    if [ $? -eq 2 ] && [ "$(bashio::config 'certificate_renewal.cert_renewal_restart_services')" = "true" ]; then
+        s6-svc -r /run/service/nginx 2>/dev/null \
+            && bashio::log.info "nginx restarted to pick up renewed step-ha certificate" \
+            || bashio::log.warning "Failed to restart nginx after cert renewal"
+    fi
 fi
 
-# Custom certificates from table
-for entry in $(bashio::config 'ha_integration.custom_certs|keys'); do
+# Custom certificates from config table
+CUSTOM_CERT_COUNT=$(bashio::config 'ha_integration.custom_certs | length')
+for entry in $(seq 0 $((CUSTOM_CERT_COUNT - 1))); do
     NAME=$(bashio::config "ha_integration.custom_certs[${entry}].name")
     CN=$(bashio::config "ha_integration.custom_certs[${entry}].common_name")
-    SANS=$(bashio::config "ha_integration.custom_certs[${entry}].sans")
-    VALIDITY=$(bashio::config "ha_integration.custom_certs[${entry}].validity_days")
-    
-    manage_cert "$NAME" "$CN" "$SANS" "$VALIDITY"
+    SANS=$(bashio::config "ha_integration.custom_certs[${entry}].sans" "")
+    VALIDITY=$(bashio::config "ha_integration.custom_certs[${entry}].validity_days" "365")
+
+    manage_cert "${NAME}" "$CN" "$SANS" "$VALIDITY"
 done

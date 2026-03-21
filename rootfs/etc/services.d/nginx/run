@@ -12,16 +12,16 @@ chmod 666 /var/run/fcgiwrap.socket
 mkdir -p /etc/nginx/conf.d/
 rm -f /etc/nginx/conf.d/direct-access.conf
 
-# 1. Check if SSL is enabled in add-on options
-# 2. Check if files exist in /ssl/
-SSL_ENABLED=$(bashio::config 'direct_access.ssl')
-CERT_FILE="/ssl/$(bashio::config 'direct_access.certfile')"
-KEY_FILE="/ssl/$(bashio::config 'direct_access.keyfile')"
+if bashio::config.true 'direct_access.enabled'; then
+    CERT_FILE="/ssl/$(bashio::config 'direct_access.certfile')"
+    KEY_FILE="/ssl/$(bashio::config 'direct_access.keyfile')"
 
-if bashio::config.true 'direct_access.ssl'; then
-    if [ -f "$CERT_FILE" ] && [ -f "$KEY_FILE" ]; then
+    if [ ! -f "$CERT_FILE" ] || [ ! -f "$KEY_FILE" ]; then
+        bashio::log.error "direct_access.enabled=true but cert/key not found: $CERT_FILE / $KEY_FILE"
+        bashio::log.error "Generate a cert with step-ca and place it in /ssl/, or disable direct_access."
+    else
         bashio::log.info "Enabling direct HTTPS access on port 8099 using $CERT_FILE"
-        cat > /etc/nginx/conf.d/direct-access.conf <<EOF
+        cat > /etc/nginx/conf.d/direct-access.conf <<NGINXEOF
 server {
     listen 8099 ssl;
     http2 on;
@@ -73,12 +73,10 @@ server {
         return 302 cgi-bin/acf/;
     }
 }
-EOF
-    else
-        bashio::log.error "SSL is enabled but certificates were not found at $CERT_FILE or $KEY_FILE"
+NGINXEOF
     fi
 else
-    bashio::log.info "Direct HTTPS access is disabled (ssl: false)"
+    bashio::log.info "Direct HTTPS access is disabled"
 fi
 
 bashio::log.info "Starting nginx web server for ACF..."

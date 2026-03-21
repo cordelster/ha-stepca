@@ -22,13 +22,17 @@ RESPONSE=$(curl -si --max-time 5 -X POST \
     "http://127.0.0.1:18080/cgi-bin/acf/acf-util/logon/logon" \
     -d "userid=ha-admin&password=${PASS}&submit=Logon&redir=")
 
-# Extract the Set-Cookie header value
-COOKIE=$(printf '%s' "$RESPONSE" | grep -i '^Set-Cookie:' | head -1 \
-    | sed 's/^[Ss]et-[Cc]ookie: //' | tr -d '\r')
+# Extract just the name=value pair from the Set-Cookie header, then re-scope
+# the Path to the ingress path so it never reaches HA's own auth endpoints.
+COOKIE_NV=$(printf '%s' "$RESPONSE" | grep -i '^Set-Cookie:' | head -1 \
+    | sed 's/^[Ss]et-[Cc]ookie: //' | cut -d';' -f1 | tr -d '\r')
 
-if [ -n "$COOKIE" ]; then
-    printf "Set-Cookie: %s\r\nLocation: %s/cgi-bin/acf/\r\nStatus: 302 Found\r\n\r\n" \
-        "$COOKIE" "$INGRESS_PATH"
+if [ -n "$COOKIE_NV" ]; then
+    # Set the new ingress-scoped session cookie and simultaneously clear any stale
+    # root-path (path=/) sessionid cookie that ACF may have set in a prior session.
+    # Without this, the browser sends both cookies and ACF picks the expired one.
+    printf "Set-Cookie: %s; Path=%s; HttpOnly\r\nSet-Cookie: sessionid=; Path=/; Max-Age=0; HttpOnly\r\nLocation: %s/cgi-bin/acf/\r\nStatus: 302 Found\r\n\r\n" \
+        "$COOKIE_NV" "$INGRESS_PATH" "$INGRESS_PATH"
 else
     printf "Content-Type: text/plain\r\nStatus: 503\r\n\r\nIngress auth failed — check addon logs\n"
 fi

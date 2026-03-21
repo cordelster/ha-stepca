@@ -7,6 +7,9 @@
 
 set -e
 
+# shellcheck source=/usr/local/lib/stepca-common.sh
+. /usr/local/lib/stepca-common.sh
+
 BACKUP_TIMESTAMP=$(date +%Y%m%d_%H%M%S)
 BACKUP_NAME="pki-backup-${BACKUP_TIMESTAMP}.tar.7z"
 PASSWORD_FILE="/data/step/password.txt"
@@ -17,9 +20,8 @@ BACKUP_LOCATION=$(bashio::config 'backup.backup_location')
 ADDON_SLUG=$(stepca_addon_slug)
 
 case "${BACKUP_LOCATION}" in
-    share)        BACKUP_DEST="/share/stepca/backups" ;;
-    addon_config) BACKUP_DEST="/addon_configs/${ADDON_SLUG}/backups" ;;
-    *)            BACKUP_DEST="/config/stepca/backups" ;;
+    share) BACKUP_DEST="/share/stepca/backups" ;;
+    *)     BACKUP_DEST="/addon_configs/${ADDON_SLUG}/backups" ;;
 esac
 
 if [ "${BACKUP_ENABLED}" != "true" ]; then

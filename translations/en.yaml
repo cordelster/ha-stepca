@@ -6,21 +6,6 @@ configuration:
     name: Domain Name
     description: Local domain name appended to the hostname (e.g. home.local).
 
-  web_ui:
-    name: Web Interface
-    webui_enabled:
-      name: Enable Web UI
-      description: Enable the ACF web management interface (recommended — required for CA initialization).
-    webui_admin_username:
-      name: Admin Username
-      description: Username for the web UI administrator account.
-    webui_admin_password:
-      name: Admin Password
-      description: Password for the web UI administrator account. Leave blank to set via the UI on first run.
-    webui_session_timeout:
-      name: Session Timeout
-      description: Idle session timeout in seconds (300–86400).
-
   certificate_defaults:
     name: Certificate Defaults
     default_cert_validity_days:
@@ -114,12 +99,21 @@ configuration:
 
   direct_access:
     name: Direct HTTPS Access
-    ssl:
+    enabled:
       name: Enable Direct HTTPS
-      description: Enable HTTPS on port 8099 for direct access outside of the HA ingress. Requires a cert and key in the /ssl/ folder.
+      description: Enable HTTPS on port 8099 for direct access outside of the HA ingress. Requires a step-ca issued cert in /ssl/.
+    username:
+      name: Admin Username
+      description: Username for the direct HTTPS access administrator account.
+    password:
+      name: Admin Password
+      description: Password for the direct HTTPS access administrator account. Required when direct access is enabled.
+    session_timeout:
+      name: Session Timeout
+      description: Idle session timeout in seconds (300–86400).
     certfile:
       name: Certificate File
-      description: Filename of the TLS certificate in /ssl/ (e.g. fullchain.pem).
+      description: Filename of the TLS certificate in /ssl/ (e.g. step-ha.pem).
     keyfile:
       name: Key File
-      description: Filename of the TLS private key in /ssl/ (e.g. privkey.pem).
+      description: Filename of the TLS private key in /ssl/ (e.g. step-ha.key).

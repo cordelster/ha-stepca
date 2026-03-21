@@ -19,9 +19,9 @@ bashio::log.info "Starting HA stepCA..."
 
 HOSTNAME=$(bashio::config 'hostname')
 DOMAIN_NAME=$(bashio::config 'domain_name')
-WEBUI_ENABLED=$(bashio::config 'web_ui.webui_enabled')
-WEBUI_ADMIN_USERNAME=$(bashio::config 'web_ui.webui_admin_username')
-WEBUI_ADMIN_PASSWORD=$(bashio::config 'web_ui.webui_admin_password')
+DIRECT_ACCESS_ENABLED=$(bashio::config 'direct_access.enabled')
+DIRECT_ACCESS_USERNAME=$(bashio::config 'direct_access.username')
+DIRECT_ACCESS_PASSWORD=$(bashio::config 'direct_access.password')
 
 bashio::log.info "System: ${HOSTNAME}.${DOMAIN_NAME}"
 
@@ -108,39 +108,41 @@ EOF
 # Configure ACF Web UI User
 # =======================================================================
 
-if [ "${WEBUI_ENABLED}" == "true" ]; then
-    bashio::log.info "Configuring ACF users..."
+bashio::log.info "Configuring ACF users..."
 
-    # Persist ACF passwd in /data so users survive addon updates
-    mkdir -p /data/acf
-    if [ ! -f /data/acf/passwd ]; then
-        touch /data/acf/passwd
-    fi
-    chmod 600 /data/acf/passwd
-    # Symlink so ACF reads/writes the persistent copy
-    mkdir -p /etc/acf
-    ln -sf /data/acf/passwd /etc/acf/passwd
+# Persist ACF passwd in /data so users survive addon updates
+mkdir -p /data/acf
+if [ ! -f /data/acf/passwd ]; then
+    touch /data/acf/passwd
+fi
+chmod 600 /data/acf/passwd
+# Symlink so ACF reads/writes the persistent copy
+mkdir -p /etc/acf
+ln -sf /data/acf/passwd /etc/acf/passwd
 
-    # Update the configured admin entry (upsert — preserves all other users)
-    if [ -n "${WEBUI_ADMIN_PASSWORD}" ]; then
-        PASSWORD_HASH=$(openssl passwd -1 "${WEBUI_ADMIN_PASSWORD}")
-        { grep -v "^${WEBUI_ADMIN_USERNAME}:" /data/acf/passwd 2>/dev/null || true; \
-          echo "${WEBUI_ADMIN_USERNAME}:${PASSWORD_HASH}:Admin User:ADMIN"; } > /tmp/acf-passwd.tmp
+# Ephemeral HA ingress service account — random password regenerated each start
+INGRESS_PASS=$(openssl rand -hex 16)
+printf '%s' "${INGRESS_PASS}" > /run/ingress-token
+chmod 600 /run/ingress-token
+INGRESS_HASH=$(openssl passwd -1 "${INGRESS_PASS}")
+{ grep -v '^ha-admin:' /data/acf/passwd 2>/dev/null || true; \
+  echo "ha-admin:${INGRESS_HASH}:HA Ingress Admin:ADMIN"; } > /tmp/acf-passwd.tmp
+mv /tmp/acf-passwd.tmp /data/acf/passwd
+chmod 600 /data/acf/passwd
+bashio::log.info "ACF HA ingress auto-login account configured"
+
+# Direct access admin account — only needed when external HTTPS is enabled
+if [ "${DIRECT_ACCESS_ENABLED}" == "true" ]; then
+    if [ -n "${DIRECT_ACCESS_PASSWORD}" ]; then
+        PASSWORD_HASH=$(openssl passwd -1 "${DIRECT_ACCESS_PASSWORD}")
+        { grep -v "^${DIRECT_ACCESS_USERNAME}:" /data/acf/passwd 2>/dev/null || true; \
+          echo "${DIRECT_ACCESS_USERNAME}:${PASSWORD_HASH}:Direct Access Admin:ADMIN"; } > /tmp/acf-passwd.tmp
         mv /tmp/acf-passwd.tmp /data/acf/passwd
         chmod 600 /data/acf/passwd
-        bashio::log.info "ACF admin user configured: ${WEBUI_ADMIN_USERNAME}"
+        bashio::log.info "ACF direct access admin configured: ${DIRECT_ACCESS_USERNAME}"
+    else
+        bashio::log.warning "direct_access.enabled=true but no password set — direct access admin not configured"
     fi
-
-    # Ephemeral HA ingress service account — random password regenerated each start
-    INGRESS_PASS=$(openssl rand -hex 16)
-    printf '%s' "${INGRESS_PASS}" > /run/ingress-token
-    chmod 600 /run/ingress-token
-    INGRESS_HASH=$(openssl passwd -1 "${INGRESS_PASS}")
-    { grep -v '^ha-admin:' /data/acf/passwd 2>/dev/null || true; \
-      echo "ha-admin:${INGRESS_HASH}:HA Ingress Admin:ADMIN"; } > /tmp/acf-passwd.tmp
-    mv /tmp/acf-passwd.tmp /data/acf/passwd
-    chmod 600 /data/acf/passwd
-    bashio::log.info "ACF HA ingress auto-login account configured"
 fi
 
 # ==============================================================================

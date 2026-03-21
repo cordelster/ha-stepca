@@ -150,12 +150,13 @@ CRITICAL_CERTS=()
 WARNING_CERTS=()
 EXPIRED_CERTS=()
 
-for cert_file in ${CERT_DIR}/*.crt; do
+# Primary: leaf certificates in /ssl/ — these are what services actually use
+for cert_file in /ssl/*.pem; do
     if [ ! -f "${cert_file}" ]; then
         continue
     fi
 
-    cert_name=$(basename "${cert_file}" .crt)
+    cert_name=$(basename "${cert_file}" .pem)
     days_remaining=$(get_cert_expiration_days "${cert_file}")
 
     if [ "${days_remaining}" == "-1" ]; then
@@ -167,7 +168,6 @@ for cert_file in ${CERT_DIR}/*.crt; do
 
     bashio::log.debug "Certificate ${cert_name} (${cert_cn}): ${days_remaining} days remaining"
 
-    # Determine status
     status="good"
     if [ "${days_remaining}" -lt 0 ]; then
         status="expired"
@@ -180,14 +180,39 @@ for cert_file in ${CERT_DIR}/*.crt; do
         WARNING_CERTS+=("${cert_name}|${cert_cn}|${days_remaining}")
     fi
 
-    # Determine if renewable (only webui cert is auto-renewed by cert-renewal.sh)
-    is_renewable="false"
-    if [ "${cert_name}" == "webui" ]; then
-        is_renewable="true"
+    # All /ssl/ certs are managed by the addon's auto-renewal
+    create_ha_sensor "${cert_name}" "${cert_cn}" "${days_remaining}" "${status}" "true"
+done
+
+# Secondary: CA certificates — long-lived, only alert if under 365 days
+for cert_file in ${CERT_DIR}/*.crt; do
+    if [ ! -f "${cert_file}" ]; then
+        continue
     fi
 
-    # Create/update Home Assistant sensor entity for this certificate
-    create_ha_sensor "${cert_name}" "${cert_cn}" "${days_remaining}" "${status}" "${is_renewable}"
+    cert_name="ca_$(basename "${cert_file}" .crt)"
+    days_remaining=$(get_cert_expiration_days "${cert_file}")
+
+    if [ "${days_remaining}" == "-1" ]; then
+        continue
+    fi
+
+    cert_cn=$(get_cert_common_name "${cert_file}")
+    bashio::log.debug "CA cert ${cert_name} (${cert_cn}): ${days_remaining} days remaining"
+
+    status="good"
+    if [ "${days_remaining}" -lt 0 ]; then
+        status="expired"
+        EXPIRED_CERTS+=("${cert_name}|${cert_cn}|${days_remaining}")
+    elif [ "${days_remaining}" -le 30 ]; then
+        status="critical"
+        CRITICAL_CERTS+=("${cert_name}|${cert_cn}|${days_remaining}")
+    elif [ "${days_remaining}" -le 365 ]; then
+        status="warning"
+        WARNING_CERTS+=("${cert_name}|${cert_cn}|${days_remaining}")
+    fi
+
+    create_ha_sensor "${cert_name}" "${cert_cn}" "${days_remaining}" "${status}" "false"
 done
 
 # ==============================================================================

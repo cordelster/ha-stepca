@@ -6,6 +6,10 @@
 
 bashio::log.info "Initializing ACF configuration..."
 
+DIRECT_ACCESS_ENABLED=$(bashio::config 'direct_access.enabled')
+DIRECT_ACCESS_USERNAME=$(bashio::config 'direct_access.username')
+SESSION_TIMEOUT=$(bashio::config 'direct_access.session_timeout')
+
 # Ensure ACF directories exist
 mkdir -p /etc/acf/skins
 
@@ -17,7 +21,7 @@ mkdir -p /etc/acf/skins
 if [ ! -f /etc/acf/acf.conf ]; then
     bashio::log.info "Creating /etc/acf/acf.conf..."
 
-    cat > /etc/acf/acf.conf << 'EOF'
+    cat > /etc/acf/acf.conf << EOF
 # Alpine Configuration Framework Configuration
 
 # Directories where the application resides
@@ -38,7 +42,7 @@ sessiondir=/tmp/
 logfile = /var/log/acf.log
 
 # Session parameters
-sessiontimeout=30
+sessiontimeout=${SESSION_TIMEOUT}
 lockouttime=30
 lockouteventlimit=10
 
@@ -58,22 +62,16 @@ fi
 # Verify Admin User
 # ==============================================================================
 
-WEBUI_ENABLED=$(bashio::config 'web_ui.webui_enabled')
-WEBUI_ADMIN_USERNAME=$(bashio::config 'web_ui.webui_admin_username')
-
-if [ "${WEBUI_ENABLED}" == "true" ]; then
+if [ "${DIRECT_ACCESS_ENABLED}" == "true" ]; then
     if [ -f /etc/acf/passwd ]; then
-        # Verify the admin user has the ADMIN role
-        if grep -q "^${WEBUI_ADMIN_USERNAME}:" /etc/acf/passwd; then
-            # Check format: username:hash:description:ROLE
-            if ! grep -q "^${WEBUI_ADMIN_USERNAME}:.*:.*:ADMIN$" /etc/acf/passwd; then
-                bashio::log.warning "Admin user exists but ADMIN role not properly set"
-                bashio::log.info "Admin user role format: $(grep "^${WEBUI_ADMIN_USERNAME}:" /etc/acf/passwd)"
+        if grep -q "^${DIRECT_ACCESS_USERNAME}:" /etc/acf/passwd; then
+            if ! grep -q "^${DIRECT_ACCESS_USERNAME}:.*:.*:ADMIN$" /etc/acf/passwd; then
+                bashio::log.warning "Direct access admin exists but ADMIN role not properly set"
             else
-                bashio::log.info "Admin user '${WEBUI_ADMIN_USERNAME}' has ADMIN role ✓"
+                bashio::log.info "Direct access admin '${DIRECT_ACCESS_USERNAME}' has ADMIN role ✓"
             fi
         else
-            bashio::log.error "Admin user '${WEBUI_ADMIN_USERNAME}' not found in /etc/acf/passwd"
+            bashio::log.error "Direct access admin '${DIRECT_ACCESS_USERNAME}' not found in /etc/acf/passwd"
         fi
     else
         bashio::log.error "/etc/acf/passwd does not exist!"

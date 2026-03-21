@@ -5,6 +5,13 @@
 
 stepca_wait_for_init
 
+# Patch JWK provisioner before starting — raise maxTLSCertDuration to 2 years.
+# step-ca default is 24h; server certs must never exceed half the root lifetime.
+# jq: (. // {}) handles the case where .claims does not yet exist.
+PATCHED=$(jq '(.authority.provisioners[] | select(.type == "JWK")).claims |=
+    (. // {}) + {"maxTLSCertDuration": "17520h", "defaultTLSCertDuration": "24h"}' \
+    /data/step/config/ca.json) && printf '%s\n' "${PATCHED}" > /data/step/config/ca.json
+
 bashio::log.info "Starting step-ca service..."
 export STEPPATH=/data/step
 exec step-ca /data/step/config/ca.json --password-file /data/step/password.txt

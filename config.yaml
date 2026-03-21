@@ -16,25 +16,17 @@ ports:
 ports_description:
   443/tcp: step-ca PKI/Certificate Authority
   8099/tcp: Web Management Interface (HTTPS for direct access)
+hassio_role: manager
 map:
   - ssl:rw
-  - config:rw
   - share:rw
   - addon_config:rw
 ingress: true
 ingress_port: 18080
-webui: "http://[HOST]:[PORT:18080]"
 options:
   # System Configuration
   hostname: "pki-server"
   domain_name: "home.local"
-
-  # Web UI
-  web_ui:
-    webui_enabled: true
-    webui_admin_username: "admin"
-    webui_admin_password: ""
-    webui_session_timeout: 3600
 
   # Certificate Defaults
   certificate_defaults:
@@ -63,7 +55,7 @@ options:
       - name: "ha-proxy"
         common_name: "homeassistant.local"
         sans: "homeassistant.local,localhost"
-        validity_days: 30
+        validity_days: 90
 
   # Backup
   backup:
@@ -75,22 +67,20 @@ options:
   # Logging
   log_level: "info"
 
-  # Direct Access (HTTPS bypass of ingress)
+  # Direct HTTPS Access (bypass ingress — requires step-ca issued cert in /ssl/)
   direct_access:
-    ssl: false
-    certfile: "fullchain.pem"
-    keyfile: "privkey.pem"
+    enabled: false
+    username: "admin"
+    password: ""
+    session_timeout: 3600
+    certfile: "step-ha.pem"
+    keyfile: "step-ha.key"
 
 schema:
   hostname: str
   domain_name: str
-  web_ui:
-    webui_enabled: bool
-    webui_admin_username: str
-    webui_admin_password: password
-    webui_session_timeout: int(300,86400)
   certificate_defaults:
-    default_cert_validity_days: int(1,3650)
+    default_cert_validity_days: int(1,730)
     default_key_size: list(2048|4096|8192)
     default_key_type: list(RSA|ECDSA)
   certificate_renewal:
@@ -109,14 +99,17 @@ schema:
       - name: str
         common_name: str
         sans: str?
-        validity_days: int(1,365)?
+        validity_days: int(1,730)?
   backup:
     backup_enabled: bool
     backup_interval_hours: int(1,168)
     backup_retention_count: int(1,30)
-    backup_location: list(config|share|addon_config)
+    backup_location: list(share|addon_config)
   log_level: list(debug|info|warning|error)
   direct_access:
-    ssl: bool
+    enabled: bool
+    username: str
+    password: password
+    session_timeout: int(300,86400)
     certfile: str
     keyfile: str

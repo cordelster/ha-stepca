@@ -5,7 +5,6 @@
 # ==============================================================================
 
 STEPCA_CONFIG="/data/step/config/ca.json"
-STEPCA_URL="https://localhost:443"
 STEPCA_ROOT_CRT="/data/step/certs/root_ca.crt"
 
 # Return the addon slug from the Supervisor API.
@@ -32,21 +31,41 @@ stepca_wait_for_init() {
     done
 }
 
-# Block until step-ca is initialized AND responding to health checks.
+# Return the CA URL from ca.json dnsNames.
+# This is the URL the user configured in the setup wizard — it is what their
+# DNS resolves to and what the step-ca server TLS cert is valid for.
+stepca_get_ca_url() {
+    local dnsname
+    dnsname=$(jq -r '.dnsNames[0] // empty' "${STEPCA_CONFIG}" 2>/dev/null) || dnsname=""
+    if [ -n "${dnsname}" ]; then
+        printf 'https://%s:443' "${dnsname}"
+    else
+        printf 'https://localhost:443'
+    fi
+}
+
+# Block until step-ca is responding to health checks.
+# Uses curl --resolve to pin the CA hostname to 127.0.0.1 so startup is not
+# blocked on external DNS. Once healthy, callers use stepca_get_ca_url() for
+# step CLI connections which rely on normal DNS resolution.
 stepca_wait_for_ready() {
     stepca_wait_for_init
-    bashio::log.info "Waiting for CA to be ready..."
-    local fingerprint
+
+    local ca_url ca_hostname attempt=0
+    ca_url=$(stepca_get_ca_url)
+    ca_hostname=$(printf '%s' "${ca_url}" | sed 's|https://||;s|:443.*||')
+
+    bashio::log.info "Waiting for CA to be ready... (${ca_url})"
     while true; do
-        if [ ! -f "${STEPCA_ROOT_CRT}" ]; then
-            bashio::log.debug "Root CA cert not yet available, waiting..."
-            sleep 5
-            continue
-        fi
-        fingerprint=$(step certificate fingerprint "${STEPCA_ROOT_CRT}" 2>/dev/null)
-        if step ca health --ca-url "${STEPCA_URL}" --fingerprint "${fingerprint}" 2>/dev/null | grep -q "ok"; then
+        attempt=$((attempt + 1))
+        if curl -sf --max-time 5 \
+            --cacert "${STEPCA_ROOT_CRT}" \
+            --resolve "${ca_hostname}:443:127.0.0.1" \
+            "${ca_url}/health" \
+            > /dev/null 2>&1; then
             break
         fi
+        bashio::log.info "Waiting for CA to be ready... health check failed (attempt ${attempt})"
         sleep 5
     done
     bashio::log.info "CA is ready."
