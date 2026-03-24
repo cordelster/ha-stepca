@@ -3,14 +3,15 @@ ARG BUILD_FROM=ghcr.io/home-assistant/amd64-base:3.23
 FROM ${BUILD_FROM}
 
 # Version pinning
-ARG VERSION_STEP_CA=0.30.1-r0
+ARG JB_REPO=3.23
+ARG VERSION_STEP_CA=0.30.2-r0
 ARG VERSION_ACF_STEPCA=0.1.4-r0
 ARG VERSION_OPENSSL=3.5.5-r0
 ARG VERSION_STEP_BADGER=6.5.2
 ARG S6_OVERLAY_VERSION=3.1.6.2
 
 RUN apk add --allow-untrusted \
-    --repository=https://jambox-it.github.io/apk-repo/v3.23/JamBox \
+    --repository=https://jambox-it.github.io/apk-repo/v${JB_REPO}/JamBox \
     jambox-keys && apk update
 
 # Install dependencies for PKI and ACF
@@ -37,7 +38,7 @@ RUN apk add --no-cache \
     p7zip \
     uuidgen \
     jq \
-    --repository=https://jambox-it.github.io/apk-repo/v3.23/JamBox \
+    --repository=https://jambox-it.github.io/apk-repo/v${JB_REPO}/JamBox \
     && rm -rf /var/cache/apk/* /tmp/* /root/.cache
 
 # Verify ACF installation and make CGI scripts executable
