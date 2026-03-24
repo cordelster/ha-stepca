@@ -13,29 +13,35 @@ mkdir -p /etc/nginx/conf.d/
 rm -f /etc/nginx/conf.d/direct-access.conf
 
 if bashio::config.true 'direct_access.enabled'; then
-    CERT_FILE="/ssl/$(bashio::config 'direct_access.certfile')"
-    KEY_FILE="/ssl/$(bashio::config 'direct_access.keyfile')"
+    CERTFILE=$(bashio::config 'direct_access.certfile' '')
+    KEYFILE=$(bashio::config 'direct_access.keyfile' '')
+    CERT_FILE="/ssl/${CERTFILE}"
+    KEY_FILE="/ssl/${KEYFILE}"
 
-    if [ ! -f "$CERT_FILE" ] || [ ! -f "$KEY_FILE" ]; then
-        bashio::log.error "direct_access.enabled=true but cert/key not found: $CERT_FILE / $KEY_FILE"
-        bashio::log.error "Generate a cert with step-ca and place it in /ssl/, or disable direct_access."
-    else
-        bashio::log.info "Enabling direct HTTPS access on port 8099 using $CERT_FILE"
-        cat > /etc/nginx/conf.d/direct-access.conf <<NGINXEOF
-server {
-    listen 8099 ssl;
+    if [ -n "${CERTFILE}" ] && [ -f "${CERT_FILE}" ] && [ -n "${KEYFILE}" ] && [ -f "${KEY_FILE}" ]; then
+        bashio::log.info "Enabling direct HTTPS access on port 8099 using ${CERT_FILE}"
+        SSL_DIRECTIVES="listen 8099 ssl;
     http2 on;
-    server_name _;
-
-    ssl_certificate $CERT_FILE;
-    ssl_certificate_key $KEY_FILE;
+    ssl_certificate ${CERT_FILE};
+    ssl_certificate_key ${KEY_FILE};
     ssl_protocols TLSv1.2 TLSv1.3;
     ssl_ciphers HIGH:!aNULL:!MD5;
     ssl_prefer_server_ciphers on;
+    add_header Strict-Transport-Security \"max-age=31536000; includeSubDomains\" always;"
+        HTTPS_PARAM="fastcgi_param HTTPS on;"
+    else
+        bashio::log.info "Enabling direct HTTP access on port 8099 (no cert configured — suitable for reverse proxy)"
+        SSL_DIRECTIVES="listen 8099;"
+        HTTPS_PARAM=""
+    fi
+
+    cat > /etc/nginx/conf.d/direct-access.conf <<NGINXEOF
+server {
+    ${SSL_DIRECTIVES}
+    server_name _;
 
     add_header X-Frame-Options "SAMEORIGIN" always;
     add_header X-Content-Type-Options "nosniff" always;
-    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
 
     root /usr/share/acf/www;
     index index.html;
@@ -61,7 +67,7 @@ server {
         fastcgi_param SERVER_ADDR \$server_addr;
         fastcgi_param SERVER_PORT \$server_port;
         fastcgi_param SERVER_NAME \$server_name;
-        fastcgi_param HTTPS on;
+        ${HTTPS_PARAM}
     }
 
     location /acf-static/ {
@@ -74,9 +80,8 @@ server {
     }
 }
 NGINXEOF
-    fi
 else
-    bashio::log.info "Direct HTTPS access is disabled"
+    bashio::log.info "Direct access is disabled"
 fi
 
 bashio::log.info "Starting nginx web server for ACF..."

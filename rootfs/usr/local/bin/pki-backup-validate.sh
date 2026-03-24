@@ -485,9 +485,7 @@ main() {
     if [ -n "${BACKUP_LOCATION}" ]; then
         backup_dir="${BACKUP_LOCATION}"
     else
-        local addon_slug
-        addon_slug=$(stepca_addon_slug)
-        backup_dir="/addon_configs/${addon_slug}/backups"
+            backup_dir="/config/backups"
     fi
 
     if [ -z "${backup_dir}" ]; then

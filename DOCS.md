@@ -1,215 +1,327 @@
-# Alpine PKI Documentation
+# ha-stepca — Setup & Configuration Guide
 
 ## Overview
 
-This add-on provides a complete PKI (Public Key Infrastructure):
+ha-stepca provides a full PKI (Public Key Infrastructure) for Home Assistant and your local
+network, built on [step-ca](https://smallstep.com/docs/step-ca) and managed through the
+Alpine Configuration Framework (ACF) web UI.
 
-  **step-ca**: A modern certificate authority for automated certificate management
+The CA issues TLS certificates for Home Assistant itself, for other local services you define,
+and optionally for any ACME client on your network.
 
-## Architecture
+---
 
-### Service Components
+## Step 1 — Set a Static IP and Hostname on the Home Assistant Host
 
-The add-on runs multiple services using s6-overlay:
+The CA's TLS certificate is generated at initialization time and locked to the hostname you
+configure. If the host IP changes later, your DNS record breaks and every step CLI call and
+ACME client will fail.
 
-1. **step-ca** (Port 443)
-   - Provides certificate authority functionality
-   - Handles certificate issuance, renewal, and revocation
-   - Stores data in `/data/step`
+Assign a static IP to the HA host through one of:
+- Your router's DHCP reservation (preferred — no changes needed on HA itself)
+- A static IP configured directly on the HA network interface
 
+Choose a meaningful, stable FQDN for the CA host — e.g. `pki.home.lab`. You will use this
+name in addon configuration (step 3) and it will be baked into the CA's TLS certificate at
+initialization time (step 4). It cannot be changed without re-initializing the CA.
 
-2. **Alpine ACF** 
-   - Provides basic certificate/services management
+---
 
+## Step 2 — Create a DNS A Record
 
-## Configuration Details
+step-ca embeds the configured hostname into its TLS certificate as a Subject Alternative Name
+at init time. The hostname must be resolvable via standard DNS before you initialize the CA —
+mDNS (`.local`) is not sufficient because ACME challenge validation and step CLI connections
+both require it.
 
-### Certificate Authority Settings
+Create an A record in your internal DNS (Pi-hole, AdGuard Home, router, bind, etc.):
 
-- **ca_name**: The display name for your certificate authority
-- **ca_dns**: DNS hostname for accessing the CA (used in certificates)
-- **ca_provisioner**: Name of the default provisioner for certificate requests
+```
+<hostname>.<domain_name>  →  <static_IP>
+```
 
-### Step-by-Step Setup
+Example — if you set hostname to `pki` and domain name to `home.lab`:
 
-1. **Configure the addon**
-   - Set the hostname and domain
-   - Set the user and password for the ACF UI
-   - Add extra certs for any services local to HA if you want them to carry their own DNS host name.
-   - By default ACF is only available via ingress
+```
+pki.home.lab  →  192.168.1.50
+```
 
-2. **Initialize the CA** 
-   - Start the addon and login via ingress
-   - Select Step CA from the menu
-   - Fill out your ROOT CA information
+Verify it resolves from another host on your network before proceeding:
 
-2. **Generate Server Certificate**
-   - Your initial certificates are auto generated and placed in the ssl/ folder
+```sh
+nslookup pki.home.lab
+```
 
-4. **Export Root CA**
-   - You can download your Root certificate to import to all your ddevices from the ACF webUI
+> **Why this order matters:** step-ca's intermediate CA certificate has the FQDN baked into
+> its SAN at `step ca init` time. Changing the hostname afterwards requires a full CA
+> re-initialization — all previously issued certificates remain valid but the CA's own TLS
+> identity changes, breaking all existing client trust stores and ACME clients.
 
+---
 
-## Security Considerations
+## Step 3 — Configure and Start the Addon
 
-### Mutual TLS
+Install the addon and configure it **before** starting it for the first time. The CA is not
+initialized at this stage — step-ca will not start until after the Setup Wizard runs in step 4.
 
+### Required Settings
 
-### Best Practices
+Open the addon **Configuration** tab in Home Assistant:
 
-1. **Backup `/data` regularly** - Contains your Root CA and all keys
-2. **Rotate certificates before expiration** - Set up monitoring
-3. **Use strong passwords** - For CA initialization
-4. **Limit network access** - Firewall rules for ports 443 and 5696
-5. **Monitor audit logs** - Track certificate operations and key requests
+| Setting | Value | Notes |
+|---|---|---|
+| `hostname` | `pki` | Short hostname only — no domain |
+| `domain_name` | `home.lab` | Your internal domain |
 
-## Planned Features
+The addon constructs the CA's FQDN as `hostname.domain_name`. This must exactly match the
+DNS A record you created in step 2.
 
-### Automated Operations
-- Automatic backup integration
-- Health monitoring
+### HA Integration (Managed Certificates)
 
-## API Access
+When **HA Integration** is enabled, the addon automatically issues and renews TLS certificates
+for Home Assistant and any services you define under **Custom Certs**. Enable **Default Certs**
+to automatically issue a certificate for `hostname.domain_name`.
 
-See [step-ca documentation](https://smallstep.com/docs/step-ca) for API details.
+For each custom cert, set the common name, any additional SANs (comma-separated), and the
+desired validity period. Enable **HA Base SANs** to also include `hostname.domain_name` as a
+SAN on the custom cert.
 
-## Advanced Configuration
+Managed certs are issued automatically after the CA is initialized (step 4).
 
-### Custom Certificate Templates
+### Backup Settings
 
-Edit step-ca provisioners` to customize:
-- Certificate validity periods
-- Key usage constraints
-- Extended key usage
-- Subject alternative names
+Configure backup before starting so the first automated backup runs correctly after init.
+Enable backups, set the interval and retention count, and choose a backup location
+(`share` writes to `/share/pki-backups/`; `addon_config` stores backups within the addon's
+own data directory).
 
+See the [Backup section](#backup-and-recovery) for encryption key setup.
+
+### Start the Addon
+
+Once configuration is saved, start the addon. The ACF web UI will redirect to the Setup Wizard
+when you first open it via ingress.
+
+---
+
+## Step 4 — Initialize the CA via Ingress
+
+Open the addon web UI through Home Assistant ingress:
+
+**Home Assistant → ha-stepca → Open Web UI**
+
+The UI will automatically redirect to the CA Setup Wizard.
+
+### Setup Wizard Fields
+
+| Field | Guidance |
+|---|---|
+| **Root CA Name** | Display name, e.g. `Home Lab Root CA` |
+| **Provisioner Name** | Name for the default JWK provisioner, e.g. `admin` |
+| **CA Password** | Strong password — encrypts the CA private keys on disk. **Store this securely.** |
+| **Intermediate Validity** | How long the intermediate CA cert is valid. Must be less than the root CA lifetime (root is ~10 years). Recommended: 5 years. |
+| **Default Cert Validity** | Validity for issued leaf certificates. Recommended: 90 days with automated renewal. |
+
+After submitting, the wizard runs `step ca init` using the FQDN from your addon configuration.
+step-ca starts automatically on success and the CA is ready to issue certificates.
+
+> **Save your CA password.** It is required to restart step-ca after a reboot and for recovery
+> scenarios. It is stored encrypted on disk but you need it for any command-line operations.
+
+### Configure Authority Limits After Init
+
+By default step-ca caps TLS certificate validity at 24 hours. Raise this immediately after
+initializing or managed cert renewals will fire daily regardless of configured validity.
+
+**Step CA → Configuration → Manage Global CA Limits**
+
+Set `maxTLSCertDuration` to match your intended maximum, e.g.:
+- `2160h` for 90-day certificates
+- `8760h` for 1-year certificates
+
+---
+
+## Step 5 — Retrieve and Install the Root CA Certificate
+
+Before any device can trust certificates issued by your CA, it must trust the Root CA.
+
+The Root CA certificate is served directly by step-ca at:
+
+```
+https://<hostname>.<domain_name>/roots.pem
+```
+
+Because the CA's TLS certificate is issued by itself, the first retrieval must bypass
+certificate verification:
+
+```sh
+curl -k https://pki.home.lab/roots.pem -o root_ca.pem
+```
+
+The CA fingerprint is displayed on the **Step CA → Status** page in the ACF web UI and can
+be used to verify the downloaded certificate is authentic.
+
+### Installing the Root CA
+
+| Platform | Method |
+|---|---|
+| **Linux** | Copy to `/usr/local/share/ca-certificates/` and run `update-ca-certificates` |
+| **macOS** | Open in Keychain Access → add to System keychain → mark as Always Trust |
+| **Windows** | Double-click the `.crt` file → Install → Trusted Root Certification Authorities |
+| **iOS** | Email or AirDrop the file → install profile → enable full trust in Settings |
+| **Android** | Settings → Security → Install certificate |
+| **Firefox** | Preferences → Privacy & Security → Certificates → Import |
+| **Home Assistant** | See below |
+
+### Trusting the Root CA in Home Assistant
+
+Home Assistant does not use the host OS trust store. The correct way to add a custom Root CA
+is the **Additional CA Certificates** integration:
+
+1. Place `root_ca.pem` in your HA config directory under `additional_ca_certificates/`
+   (create the folder if it doesn't exist): `/config/additional_ca_certificates/root_ca.pem`
+2. Restart Home Assistant
+
+HA's internal HTTP client will then trust certificates issued by your CA for outbound
+connections (webhooks, integrations, etc.).
+
+For **addons and integrations** that make their own TLS connections — such as MQTT brokers,
+reverse proxies, or custom integrations — check whether the addon provides a configuration
+option for a CA certificate path. Many do, and pointing them directly at `/ssl/root_ca.pem`
+(or wherever you store it) is cleaner than relying on system trust. Each addon runs in its
+own container and will not automatically pick up the Additional CA Certificates setting.
+
+---
+
+## Step 6 — Configure Provisioners and ACME Clients
+
+The Setup Wizard creates one JWK provisioner. From **Step CA → Provisioners** you can manage
+provisioners and add new ones.
+
+### ACME Provisioner (Recommended for Automated Clients)
+
+Add an ACME provisioner to allow certbot, acme.sh, Caddy, Traefik, and other ACME-compatible
+tools to request certificates automatically.
+
+1. **Provisioners → Add Provisioner → Type: ACME**
+2. Set a name (e.g. `acme`)
+3. Optionally enable **Require EAB** — prevents unauthorized clients from registering.
+   When enabled, generate EAB keys per-client under **Provisioners → Manage EAB Keys**.
+4. Save and restart step-ca when prompted
+
+The ACME directory URL for clients is displayed on the Provisioners page:
+
+```
+https://<hostname>.<domain_name>/acme/<provisioner-name>/directory
+```
+
+### Configuring ACME Clients
+
+Clients must be pointed at your CA's directory URL and must trust your Root CA certificate.
+
+**certbot:**
+```sh
+certbot certonly \
+  --server https://pki.home.lab/acme/acme/directory \
+  --standalone \
+  --ca-certs /path/to/root_ca.pem \
+  -d myservice.home.lab
+```
+
+**acme.sh:**
+```sh
+acme.sh --issue \
+  --server https://pki.home.lab/acme/acme/directory \
+  -d myservice.home.lab \
+  --standalone \
+  --ca-bundle /path/to/root_ca.pem
+```
+
+**Nginx Proxy Manager** (HA community addon):
+
+1. Install the Root CA certificate in NPM: **SSL Certificates → Custom Certificate** —
+   upload `root_ca.pem` as a custom CA so NPM's ACME client trusts your CA.
+2. Add a new SSL certificate: **SSL Certificates → Add SSL Certificate → Let's Encrypt**
+3. Enter the domain name(s) for the proxy host
+4. Under **Advanced**, set the ACME server to your CA's directory URL:
+   ```
+   https://pki.home.lab/acme/acme/directory
+   ```
+5. Complete the certificate request — NPM will use your CA instead of Let's Encrypt
+
+> If your ACME provisioner has **Require EAB** enabled, generate an EAB key pair under
+> **Step CA → Provisioners → Manage EAB Keys** and enter the Key ID and HMAC key in NPM's
+> certificate request form under the EAB fields.
+
+**Caddy** (`Caddyfile`):
+```
+{
+  acme_ca https://pki.home.lab/acme/acme/directory
+  acme_ca_root /path/to/root_ca.pem
+}
+```
+
+### JWK Provisioner (Manual Issuance)
+
+Use the JWK provisioner to issue certificates manually via the ACF web UI.
+Go to **Step CA → Certificates → Create Certificate**, select the JWK provisioner, and fill
+in the common name, SANs, and validity period.
+
+---
 
 ## Backup and Recovery
 
-**CAUTION**: The /data directory contains critical security materials including the Root CA private key. Loss of this data is catastrophic and unrecoverable. Implement a backup strategy immediately.
+> **CAUTION:** `/data` contains your Root CA private key. Loss of this data is permanent and
+> unrecoverable. There is no way to regenerate the same Root CA.
 
-### Automated Backup System
+### Automated Backups
 
-Version 0.0.6 includes a comprehensive automated backup system with secure UUID-based encryption key management.
+Backups run automatically on the schedule configured in the addon settings. Each backup is a
+7z-encrypted archive using the CA initialization password as the encryption key.
+**The CA password and the backup password are the same — store it securely.**
 
-#### Backup Encryption Key Management
+Backup archives are written to:
 
-**IMPORTANT**: The backup encryption key is managed separately via the Backup Manager ACF module, NOT in the add-on configuration. This ensures:
-- Strong, cryptographically secure UUID-based keys
-- Secure server-side storage with proper permissions
-- Role-based access control (ADMIN only)
-- One-time key display at generation
-- Key reset capability with old key archival
+| Location setting | Path |
+|---|---|
+| `share` | `/share/stepca/backups/` |
+| `addon_config` | `/config/backups/` |
 
-#### Initial Setup - Generate Encryption Key
+Each archive contains the full `/data/step/` tree — Root CA, intermediate CA, private keys,
+database, and configuration. Old archives are pruned automatically per the retention count.
 
-Before backups can run, you must generate an encryption key:
+### Restoring a Backup
 
-1. Navigate to the Web UI: `https://[addon-ip]:8099`
-2. Log in with admin credentials
-3. Go to: **Backup Management > Encryption Key > Generate Key**
-4. **CRITICAL**: Copy the displayed UUID key to a secure location
-5. The key will **NEVER be shown again**
+**Automated restore on startup** — place the archive and a `password.txt` file containing
+the CA password into `/addon_configs/<addon-slug>/`, then restart the addon. The startup
+process detects the archive and restores before step-ca starts.
 
+**Manual restore via SSH** — from a shell inside the container:
 
-#### Backup Configuration
+```sh
+pki-restore.sh pki-backup-20260101_120000.tar.7z <ca-password>
+```
 
-Configure backup schedule and retention in the add-on configuration:
+The script stops step-ca, makes a safety copy of current data, restores the archive, fixes
+permissions, and restarts step-ca.
 
-**Backup Locations**:
-- `config` - Stores backups in `/config/pki-backups` (accessible via Home Assistant configuration)
-- `share` - Stores backups in `/share/pki-backups` (accessible via Samba/NFS shares)
-- `addon_config` - Stores backups in `/data/backups` (within add-on data directory)
+---
 
-#### Encryption Key Operations
+## Direct HTTPS Access (Optional)
 
-**Generate New Key** (first time setup):
-- Navigate to: Backup Management > Encryption Key > Generate Key
-- UUID key is generated and displayed once
-- Key stored at `/data/backup/encryption.key` (chmod 600)
-- Metadata stored at `/data/backup/key-metadata.json`
+By default the ACF web UI is only reachable through HA ingress. To enable direct HTTPS
+access on port 8099, enable **Direct Access** in the addon configuration and set a username,
+password, and the certificate and key filenames (relative to `/ssl/`) to use for TLS.
 
-**Reset Key** (if key is lost or compromised):
-- Navigate to: Backup Management > Encryption Key > Reset Key
-- Type `CONFIRM_RESET` to confirm
-- Old key archived to `/data/backup/encryption.key.YYYYMMDD_HHMMSS.old`
-- New key generated and displayed once
-- **WARNING**: Old backups cannot be restored without the old key
+Enable port 8099 in the addon **Network** settings.
 
-**Import Key** (for migration or recovery):
-- Navigate to: Backup Management > Encryption Key > Import Key
-- Paste the UUID key
-- Existing key backed up if present
-- Imported key becomes active
+> Use a certificate issued by your own CA for the `certfile`/`keyfile` fields.
+> Do not expose port 8099 to the internet.
 
-**Check Key Status**:
-- Navigate to: Backup Management > Encryption Key > Key Status
-- Shows if key exists and metadata
-- Does NOT display the actual key
-
-
-#### Backup Schedule
-
-Backups are automatically performed on a periodic schedule:
-- Initial backup runs 5 minutes after add-on startup
-- Subsequent backups occur at the configured interval
-- Retention policy automatically removes old backups when the count exceeds the configured limit
-
-#### What is Backed Up
-
-Each backup archive contains:
-- `/data/step/` - step-ca data (Root CA, certificates, configuration)
-- `/data/webui/` - Web UI user data
-- `/data/options.json` - Add-on configuration
-- `BACKUP_MANIFEST.txt` - Backup metadata and file inventory
-
-#### Backup Files
-
-Each backup is:
-- Compressed using tar
-- Encrypted with 7z using AES-256
-- Password-protected (requires backup_password to extract)
-- Header-encrypted (filenames hidden from inspection)
-
-
-### Backup Restoration
-
-**WARNING**: Restoration will REPLACE all current PKI data. Services will be stopped during restoration.
-
-#### Web UI Restoration (Recommended)
-
-**List Available Backups**:
-1. Navigate to: Backup Management > Backup Operations > List Backups
-2. View all backups across all configured locations
-3. See filename, size, date, and location for each backup
-
-**Upload Backup Archive**:
-1. Navigate to: Backup Management > Restoration > Upload Backup
-2. Select backup file from your local computer
-3. Upload to recovery directory `/data/backup/recovery/`
-4. Use for restoring backups from external storage
-
-**Inspect Backup Contents**:
-1. Navigate to: Backup Management > Restoration > Inspect Backup
-2. Select backup file to inspect
-3. View file listing without extracting
-4. Verify backup integrity before restoration
-5. Uses current encryption key or displays error if key mismatch
-
-**Restore from Backup**:
-1. Navigate to: Backup Management > Restoration > Restore Backup
-2. Select backup file
-3. Choose restoration options (full or selective)
-4. Confirm restoration
-5. Services automatically stopped, data restored, permissions fixed, services restarted
-6. View restoration log for verification
-
-### Backup Security
-
-**WARNING**: Backup archives contain highly sensitive cryptographic material including Root CA private keys.
-
+---
 
 ## References
 
-- [Smallstep step-ca](https://smallstep.com/docs/step-ca)
+- [step-ca documentation](https://smallstep.com/docs/step-ca)
+- [step CLI reference](https://smallstep.com/docs/step-cli)
 - [Home Assistant Add-on Security](https://developers.home-assistant.io/docs/add-ons/security)

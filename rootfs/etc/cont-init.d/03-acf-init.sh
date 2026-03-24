@@ -7,8 +7,10 @@
 bashio::log.info "Initializing ACF configuration..."
 
 DIRECT_ACCESS_ENABLED=$(bashio::config 'direct_access.enabled')
-DIRECT_ACCESS_USERNAME=$(bashio::config 'direct_access.username')
-SESSION_TIMEOUT=$(bashio::config 'direct_access.session_timeout')
+SESSION_TIMEOUT=$(bashio::config 'direct_access.session_timeout' '3600')
+if [ "${DIRECT_ACCESS_ENABLED}" = "true" ]; then
+    DIRECT_ACCESS_USERNAME=$(bashio::config 'direct_access.username' '')
+fi
 
 # Ensure ACF directories exist
 mkdir -p /etc/acf/skins
@@ -55,7 +57,16 @@ authenticator=authenticator-plaintext
 # Home page for web access
 home=/stepca/status
 
+# Persistent confdir — ACF stores passwd here; fs.is_file() uses lstat and
+# returns false for symlinks, so we point directly at the real /data path.
+confdir=/data/acf/
+
 EOF
+fi
+
+# Ensure confdir is set even when acf.conf already exists (upgrade path)
+if ! grep -q "^confdir=" /etc/acf/acf.conf 2>/dev/null; then
+    echo "confdir=/data/acf/" >> /etc/acf/acf.conf
 fi
 
 # ==============================================================================
@@ -63,18 +74,18 @@ fi
 # ==============================================================================
 
 if [ "${DIRECT_ACCESS_ENABLED}" == "true" ]; then
-    if [ -f /etc/acf/passwd ]; then
-        if grep -q "^${DIRECT_ACCESS_USERNAME}:" /etc/acf/passwd; then
-            if ! grep -q "^${DIRECT_ACCESS_USERNAME}:.*:.*:ADMIN$" /etc/acf/passwd; then
+    if [ -f /data/acf/passwd ]; then
+        if grep -q "^${DIRECT_ACCESS_USERNAME}:" /data/acf/passwd; then
+            if ! grep -q "^${DIRECT_ACCESS_USERNAME}:.*:.*:ADMIN$" /data/acf/passwd; then
                 bashio::log.warning "Direct access admin exists but ADMIN role not properly set"
             else
                 bashio::log.info "Direct access admin '${DIRECT_ACCESS_USERNAME}' has ADMIN role ✓"
             fi
         else
-            bashio::log.error "Direct access admin '${DIRECT_ACCESS_USERNAME}' not found in /etc/acf/passwd"
+            bashio::log.error "Direct access admin '${DIRECT_ACCESS_USERNAME}' not found in /data/acf/passwd"
         fi
     else
-        bashio::log.error "/etc/acf/passwd does not exist!"
+        bashio::log.error "/data/acf/passwd does not exist!"
     fi
 fi
 
@@ -108,6 +119,6 @@ done
 
 # Set proper permissions
 chmod 644 /etc/acf/acf.conf 2>/dev/null || true
-chmod 600 /etc/acf/passwd 2>/dev/null || true
+chmod 600 /data/acf/passwd 2>/dev/null || true
 
 bashio::log.info "ACF configuration complete"

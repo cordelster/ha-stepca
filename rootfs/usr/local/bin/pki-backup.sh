@@ -17,11 +17,10 @@ PASSWORD_FILE="/data/step/password.txt"
 BACKUP_ENABLED=$(bashio::config 'backup.backup_enabled')
 BACKUP_RETENTION=$(bashio::config 'backup.backup_retention_count')
 BACKUP_LOCATION=$(bashio::config 'backup.backup_location')
-ADDON_SLUG=$(stepca_addon_slug)
 
 case "${BACKUP_LOCATION}" in
     share) BACKUP_DEST="/share/stepca/backups" ;;
-    *)     BACKUP_DEST="/addon_configs/${ADDON_SLUG}/backups" ;;
+    *)     BACKUP_DEST="/config/backups" ;;
 esac
 
 if [ "${BACKUP_ENABLED}" != "true" ]; then

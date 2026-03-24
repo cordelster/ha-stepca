@@ -48,7 +48,13 @@ stepca_get_ca_url() {
 # Uses curl --resolve to pin the CA hostname to 127.0.0.1 so startup is not
 # blocked on external DNS. Once healthy, callers use stepca_get_ca_url() for
 # step CLI connections which rely on normal DNS resolution.
+#
+# Usage: stepca_wait_for_ready [max_attempts]
+#   max_attempts: maximum health-check attempts before giving up (default 0 = infinite).
+#                 Each attempt sleeps 5 s, so 24 attempts ≈ 2 minutes.
+# Returns 0 when ready, 1 if max_attempts exceeded.
 stepca_wait_for_ready() {
+    local max_attempts="${1:-0}"
     stepca_wait_for_init
 
     local ca_url ca_hostname attempt=0
@@ -63,10 +69,14 @@ stepca_wait_for_ready() {
             --resolve "${ca_hostname}:443:127.0.0.1" \
             "${ca_url}/health" \
             > /dev/null 2>&1; then
-            break
+            bashio::log.info "CA is ready."
+            return 0
+        fi
+        if [ "${max_attempts}" -gt 0 ] && [ "${attempt}" -ge "${max_attempts}" ]; then
+            bashio::log.warning "CA did not respond after ${attempt} attempts (${max_attempts} max) — giving up."
+            return 1
         fi
         bashio::log.info "Waiting for CA to be ready... health check failed (attempt ${attempt})"
         sleep 5
     done
-    bashio::log.info "CA is ready."
 }

@@ -5,9 +5,80 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.0.8] - 2026-03-23
 
-## [0.0.6] - 2026-02-25
+### Added
+- **ACME EAB key management** — list, generate, and remove External Account Binding keys
+  via the ACF web UI (Provisioners → Manage EAB Keys). Equivalent to JWK token generation
+  for ACME clients requiring pre-authorization.
+- **ACME provisioner options** — per-challenge-type selection (http-01, dns-01, tls-alpn-01),
+  Require EAB toggle, and Force CN toggle when adding a provisioner.
+- **ACME directory URL** displayed inline on Provisioners list and Provisioner Details pages,
+  with a direct "Manage EAB Keys" link.
+- **Serial-based certificate identity** — all certificate action links (view, revoke) now use
+  the decimal serial number as the URL key. Renewed certs with duplicate CNs are correctly
+  identified. Active/Superseded/Revoked issuance status labels added to cert list.
+- **Compact time-remaining display** — certificate list shows `Xd Yh` / `Xh Ym` / `Xm`
+  instead of floored days, with µs-precision DB load timing using `posix.clock_gettime`.
+- **Sub-day cert expiration precision** — expiration status now computed from a float
+  lifetime ratio rather than floored day count, fixing false Critical status on short-lived
+  certs (e.g. 24h ACME certs at 23h 55m showing as 0 days remaining → Critical).
+- **`defaults.json` sync** — saving a new CA DNS name in the Configuration tab now also
+  updates `defaults.json` `ca-url`, keeping the step CLI context consistent.
+
+### Changed
+- **Backup simplified** — dropped the UUID encryption key system and Backup Manager ACF
+  module. Backups are now encrypted with the CA initialization password (`password.txt`),
+  which is already required to operate the CA. No separate key generation step needed.
+- **Restore workflow** — automated restore on startup by placing the archive and a
+  `password.txt` alongside it in the addon config directory; manual restore via
+  `pki-restore.sh` over SSH.
+- **acf-stepca updated to latest** — complete refresh of the embedded ACF PKI module
+  incorporating all fixes and features developed through March 2026.
+
+### Removed
+- **Backup Manager ACF module** — replaced by the simplified CA-password-based backup
+  system. The UUID key manager, one-time key display, and all associated ACF views are gone.
+
+### Fixed
+- `create_certificate` CA track was missing `--ca-url` flag, causing `step ca certificate`
+  to fall back to `defaults.json` and fail if that file had a stale hostname.
+- `now_ts` scope bug — variable defined inside `if exp_epoch` block was referenced outside
+  it, producing nil in the time-remaining display.
+- All luacheck warnings resolved (undefined variable + line-length violations).
+- **ACF user management broken under AppArmor** — `fs.is_file()` in ACF uses `lstat` and
+  returns `false` for symlinks. The previous design symlinked `/etc/acf/passwd` →
+  `/data/acf/passwd`; ACF's `write_entry` guard treated the symlink as a missing file and
+  returned false before writing, causing "Failed to create new user" for all web UI user
+  operations. Fixed by setting `confdir=/data/acf/` in `acf.conf` so ACF operates on the
+  real file directly instead of through the symlink.
+
+### Security
+- **AppArmor enforce mode enabled** (`apparmor: true` in `config.yaml`). A minimum-required
+  profile covering s6-overlay, step-ca, nginx, fcgiwrap, ACF/Lua/Haserl, backup/restore,
+  and HA ingress is enforced at the container boundary. Capabilities are limited to those
+  actually required (`chown`, `dac_override`, `fowner`, `setuid`, `setgid`,
+  `net_bind_service`, `fsetid`).
+
+---
+
+## [0.0.7] - 2025-09-09
+
+### Removed
+- **PyKMIP / KMIP server** — dropped entirely. The addon scope is narrowed to PKI and
+  certificate authority management. NetApp ONTAP and other KMIP clients are out of scope.
+  Removed PyKMIP service, SQLite database, KMIP ACF module, KMIP client cert management,
+  Python dependencies, and all related configuration options.
+- **Backup Manager ACF module** — the UUID-based encryption key system introduced in 0.0.6
+  was removed as too complex to maintain relative to its value. Backup encryption moved to
+  the CA initialization password in 0.0.8.
+
+### Changed
+- Dockerfile and service set cleaned up following PyKMIP removal.
+- AppArmor profile updated to remove KMIP-related rules.
+
+
+## [0.0.6] - 2025-07-25
 
 ### Added - Production Readiness (P0 Critical Items)
 
@@ -58,7 +129,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Bootstrap 3 styling
   - Following Alpine ACF conventions
 
-### Added - Secure Backup Key Management (2026-02-24)
+### Added - Secure Backup Key Management (2025-06-24)
 
 - **UUID-Based Encryption Key System**
   - Cryptographically secure UUID v4 keys (122 bits of entropy)
@@ -154,7 +225,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Phase 5: Encrypted Backup Integration - ENHANCED with secure key management
 
-## [0.0.5] - 2026-02-24
+## [0.0.5] - 2025-06-01
 
 ### Added - Automated Backup System (Phase 5)
 
@@ -215,7 +286,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Implementation Status
 - Phase 5: Encrypted Backup Integration - COMPLETED
 
-## [0.0.4] - 2026-02-24
+## [0.0.4] - 2025-05-02
 
 ### Added - Alpine ACF Integration
 - **ACF PKI Manager Module** (acf-pki)
@@ -321,7 +392,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Home Assistant ingress support
 - Visual assets (icon.png, logo.png)
 
-## [0.0.3] - 2026-02-24 (Foundation)
+## [0.0.3] - 2025-03-13 (Foundation)
 
 ### Added
 - Initial Home Assistant add-on structure

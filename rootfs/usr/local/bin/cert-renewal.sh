@@ -9,21 +9,17 @@
 set -e
 
 RENEWAL_ENABLED=$(bashio::config 'certificate_renewal.cert_renewal_enabled')
-RENEWAL_THRESHOLD_DAYS=$(bashio::config 'certificate_renewal.cert_renewal_threshold_days')
 
 if [ "${RENEWAL_ENABLED}" != "true" ]; then
     bashio::log.info "Certificate renewal is disabled in configuration. Skipping renewal check."
     exit 0
 fi
 
-bashio::log.info "Starting certificate renewal check..."
-bashio::log.info "Renewal threshold: ${RENEWAL_THRESHOLD_DAYS} days before expiration"
+bashio::log.info "Starting certificate renewal check... (threshold: 1/3 of each cert's lifetime)"
 
 # ==============================================================================
 # Leaf certificate status (certs in /ssl/ — what services actually use)
 # ==============================================================================
-
-THRESHOLD_HOURS=$((RENEWAL_THRESHOLD_DAYS * 24))
 
 found=false
 for cert_file in /ssl/*.pem; do
@@ -31,15 +27,22 @@ for cert_file in /ssl/*.pem; do
     found=true
     cert_name=$(basename "${cert_file}" .pem)
 
-    days=$(step certificate inspect "${cert_file}" --format json 2>/dev/null \
+    # Inspect once; compute days remaining and per-cert 1/3-lifetime threshold
+    cert_json=$(step certificate inspect "${cert_file}" --format json 2>/dev/null)
+    days=$(printf '%s' "${cert_json}" \
         | jq -r '.validity.end | fromdateiso8601 - now | . / 86400 | floor' 2>/dev/null) || days=-1
+    lifetime_days=$(printf '%s' "${cert_json}" \
+        | jq -r '(.validity.end | fromdateiso8601) - (.validity.start | fromdateiso8601) | . / 86400 | floor' \
+        2>/dev/null) || lifetime_days=0
+    threshold_hours=$(( (lifetime_days * 24) / 3 ))
+    [ "${threshold_hours}" -lt 24 ] && threshold_hours=24
 
     if [ "${days}" -lt 0 ] 2>/dev/null; then
         bashio::log.warning "  ${cert_name}: unable to read expiration date"
-    elif step certificate needs-renewal "${cert_file}" --expires-in "${THRESHOLD_HOURS}h" > /dev/null 2>&1; then
-        bashio::log.warning "  ${cert_name}: ${days} days remaining (renewal due — managed cert service will handle)"
+    elif step certificate needs-renewal "${cert_file}" --expires-in "${threshold_hours}h" > /dev/null 2>&1; then
+        bashio::log.warning "  ${cert_name}: ${days} days remaining of ${lifetime_days}d lifetime (renewal due — managed cert service will handle)"
     else
-        bashio::log.info "  ${cert_name}: ${days} days remaining"
+        bashio::log.info "  ${cert_name}: ${days} days remaining of ${lifetime_days}d lifetime"
     fi
 done
 

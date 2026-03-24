@@ -20,8 +20,10 @@ bashio::log.info "Starting HA stepCA..."
 HOSTNAME=$(bashio::config 'hostname')
 DOMAIN_NAME=$(bashio::config 'domain_name')
 DIRECT_ACCESS_ENABLED=$(bashio::config 'direct_access.enabled')
-DIRECT_ACCESS_USERNAME=$(bashio::config 'direct_access.username')
-DIRECT_ACCESS_PASSWORD=$(bashio::config 'direct_access.password')
+if [ "${DIRECT_ACCESS_ENABLED}" = "true" ]; then
+    DIRECT_ACCESS_USERNAME=$(bashio::config 'direct_access.username' '')
+    DIRECT_ACCESS_PASSWORD=$(bashio::config 'direct_access.password' '')
+fi
 
 bashio::log.info "System: ${HOSTNAME}.${DOMAIN_NAME}"
 
@@ -36,11 +38,8 @@ mkdir -p /data/webui/users
 # CA Initialization / Restore
 # ============================================================================
 
-ADDON_SLUG=$(stepca_addon_slug)
-STEPCA_CONFIG_DIR="/addon_configs/${ADDON_SLUG}"
+STEPCA_CONFIG_DIR="/config"
 RESTORE_PASS="${STEPCA_CONFIG_DIR}/password.txt"
-
-mkdir -p "${STEPCA_CONFIG_DIR}"
 
 # Find any .7z bundle placed directly in the addon_config dir (not in backups/)
 RESTORE_BUNDLE=$(find "${STEPCA_CONFIG_DIR}" -maxdepth 1 -name "*.7z" | head -1)
@@ -116,9 +115,7 @@ if [ ! -f /data/acf/passwd ]; then
     touch /data/acf/passwd
 fi
 chmod 600 /data/acf/passwd
-# Symlink so ACF reads/writes the persistent copy
 mkdir -p /etc/acf
-ln -sf /data/acf/passwd /etc/acf/passwd
 
 # Ephemeral HA ingress service account — random password regenerated each start
 INGRESS_PASS=$(openssl rand -hex 16)

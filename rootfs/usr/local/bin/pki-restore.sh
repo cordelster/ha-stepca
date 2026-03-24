@@ -14,7 +14,7 @@ set -e
 # shellcheck source=/usr/local/lib/stepca-common.sh
 . /usr/local/lib/stepca-common.sh
 
-BACKUP_DIR="/addon_configs/$(stepca_addon_slug)/backups"
+BACKUP_DIR="/config/backups"
 
 if [ $# -lt 1 ]; then
     bashio::log.error "Usage: pki-restore.sh <backup-file> <password>"
