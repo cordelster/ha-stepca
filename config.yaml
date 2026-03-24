@@ -1,7 +1,8 @@
 name: HA stepCA (Certificate Authority)
 version: "0.0.8"
 slug: stepca
-description: High-performance PKI and Certificate Authority (step-ca) for advanced labs
+description: High-performance PKI Certificate Authority (step-ca) for advanced labs
+#image: ghcr.io/cordelster/ha-stepca/stepca:{version}-{arch}
 arch:
   - amd64
   - aarch64
